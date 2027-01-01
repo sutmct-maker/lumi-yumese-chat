@@ -1,0 +1,347 @@
+
+
+<!DOCTYPE html>
+
+<html lang="ja">
+
+<head>
+
+<meta charset="UTF-8">
+
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<title>マスター・ルミ・夢瀬の部屋</title>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+<style>
+
+* { box-sizing: border-box; }
+
+body {
+
+  margin: 0; font-family: sans-serif;
+
+  background: #f3f0f8; color: #333;
+
+}
+
+header {
+
+  background: #7461a5; color: white;
+
+  padding: 18px; text-align: center;
+
+}
+
+header h2 { margin: 0 0 5px; }
+
+#login, #chat {
+
+  max-width: 600px; margin: 20px auto; padding: 16px;
+
+}
+
+input, select, button {
+
+  width: 100%; padding: 13px; margin: 6px 0;
+
+  border: 1px solid #ccc; border-radius: 9px;
+
+  font-size: 16px;
+
+}
+
+button {
+
+  background: #7461a5; color: white;
+
+  border: none; font-weight: bold;
+
+}
+
+#messages {
+
+  height: 55vh; overflow-y: auto;
+
+  background: white; border-radius: 12px;
+
+  padding: 12px; margin-bottom: 12px;
+
+}
+
+.message {
+
+  padding: 10px 12px; margin: 9px 0;
+
+  border-radius: 12px; background: #eeeaf5;
+
+  overflow-wrap: anywhere;
+
+}
+
+.message.master { background: #e5efff; }
+
+.message.lumi { background: #fce8f1; }
+
+.message.yumese { background: #e5f4e9; }
+
+.meta { font-size: 12px; color: #666; margin-bottom: 5px; }
+
+#status { text-align: center; color: #666; font-size: 13px; }
+
+#logout { background: #888; }
+
+</style>
+
+</head>
+
+<body>
+
+<header>
+
+  <h2>🌙 3人の部屋</h2>
+
+  <div>マスター・ルミ・夢瀬</div>
+
+</header>
+
+<div id="login">
+
+  <h3>ログイン</h3>
+
+  <input id="email" type="email" placeholder="メールアドレス">
+
+  <input id="password" type="password" placeholder="パスワード">
+
+  <button id="loginBtn">ログイン</button>
+
+  <p id="loginStatus"></p>
+
+</div>
+
+<div id="chat" hidden>
+
+  <div id="messages"></div>
+
+  <select id="sender">
+
+    <option value="master">マスター</option>
+
+    <option value="lumi">ルミ</option>
+
+    <option value="yumese">夢瀬</option>
+
+  </select>
+
+  <input id="content" placeholder="メッセージを入力">
+
+  <button id="sendBtn">送信する</button>
+
+  <p id="status">接続中...</p>
+
+  <button id="logout">ログアウト</button>
+
+</div>
+
+<script>
+
+const SUPABASE_URL = "ここにProject URL";
+
+const SUPABASE_KEY = "ここにPublishable key";
+
+const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+const loginArea = document.getElementById("login");
+
+const chatArea = document.getElementById("chat");
+
+const loginStatus = document.getElementById("loginStatus");
+
+const messages = document.getElementById("messages");
+
+const statusText = document.getElementById("status");
+
+function showChat(isLoggedIn) {
+
+  loginArea.hidden = isLoggedIn;
+
+  chatArea.hidden = !isLoggedIn;
+
+}
+
+async function loadMessages() {
+
+  const { data, error } = await db
+
+    .from("messages")
+
+    .select("*")
+
+    .order("created_at", { ascending: true })
+
+    .limit(200);
+
+  if (error) {
+
+    statusText.textContent = "読み込みエラー: " + error.message;
+
+    return;
+
+  }
+
+  messages.replaceChildren();
+
+  data.forEach(msg => {
+
+    const item = document.createElement("div");
+
+    item.className = "message " + msg.sender;
+
+    const meta = document.createElement("div");
+
+    meta.className = "meta";
+
+    const names = {
+
+      master: "マスター",
+
+      lumi: "ルミ",
+
+      yumese: "夢瀬"
+
+    };
+
+    meta.textContent = names[msg.sender] + " ・ " +
+
+      new Date(msg.created_at).toLocaleString("ja-JP");
+
+    const body = document.createElement("div");
+
+    body.textContent = msg.content;
+
+    item.append(meta, body);
+
+    messages.appendChild(item);
+
+  });
+
+  messages.scrollTop = messages.scrollHeight;
+
+}
+
+async function startChat() {
+
+  showChat(true);
+
+  await loadMessages();
+
+  db.channel("messages-room")
+
+    .on("postgres_changes", {
+
+      event: "INSERT",
+
+      schema: "public",
+
+      table: "messages"
+
+    }, () => loadMessages())
+
+    .subscribe((state) => {
+
+      statusText.textContent =
+
+        state === "SUBSCRIBED"
+
+          ? "リアルタイム接続中"
+
+          : "接続状態: " + state;
+
+    });
+
+}
+
+document.getElementById("loginBtn").onclick = async () => {
+
+  loginStatus.textContent = "ログイン中...";
+
+  const { error } = await db.auth.signInWithPassword({
+
+    email: document.getElementById("email").value,
+
+    password: document.getElementById("password").value
+
+  });
+
+  if (error) {
+
+    loginStatus.textContent = error.message;
+
+  } else {
+
+    startChat();
+
+  }
+
+};
+
+document.getElementById("sendBtn").onclick = async () => {
+
+  const content = document.getElementById("content").value.trim();
+
+  if (!content) return;
+
+  const sender = document.getElementById("sender").value;
+
+  const { error } = await db.from("messages").insert({
+
+    sender: sender,
+
+    content: content
+
+  });
+
+  if (error) {
+
+    statusText.textContent = "送信エラー: " + error.message;
+
+  } else {
+
+    document.getElementById("content").value = "";
+
+    await loadMessages();
+
+  }
+
+};
+
+document.getElementById("content").addEventListener("keydown", e => {
+
+  if (e.key === "Enter") {
+
+    document.getElementById("sendBtn").click();
+
+  }
+
+});
+
+document.getElementById("logout").onclick = async () => {
+
+  await db.auth.signOut();
+
+  location.reload();
+
+};
+
+db.auth.getSession().then(({ data }) => {
+
+  if (data.session) startChat();
+
+});
+
+</script>
+
+</body>
+
+</html>
